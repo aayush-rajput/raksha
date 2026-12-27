@@ -1,12 +1,13 @@
 """The payment API.  Run:  uvicorn app.api:app --reload   then open /docs"""
 import json
+import os
 import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from . import db, rules
+from . import db, features, model, rules, seed
 
 HOLD_SECONDS = 30 * 60
 
@@ -22,7 +23,24 @@ class Payment(BaseModel):
 @asynccontextmanager
 async def lifespan(app):
     db.init()
+    if os.getenv("DEMO_SEED", "1") == "1":
+        seed.seed_database()
+    app.state.store = features.new_store()
+    reload_history(app.state.store)
+    app.state.model = model.load()
     yield
+
+
+def reload_history(store):
+    """Rebuild live facts from the database, so a restart forgets nothing."""
+    with db.tx() as c:
+        rows = c.run("SELECT payment_id, payer, receiver, amount, ts FROM payments "
+                     "WHERE status IN ('allowed', 'released') ORDER BY ts").fetchall()
+    try:
+        for row in rows:
+            features.record(store, row)
+    except Exception as error:  # e.g. Redis is not running
+        print(f"Live facts unavailable: {error}")
 
 
 app = FastAPI(title="Raksha", lifespan=lifespan)
@@ -42,10 +60,36 @@ def repeat_of(old, payment):
 
 
 def decide(payment):
+    """Returns status, reasons, score, facts used and model version.
+
+    Block: only accounts an analyst has confirmed. Hold: model or rules are worried.
+    If the facts or the model are unavailable, simpler checks still run.
+    """
     if db.is_blocked(payment["receiver"]):
-        return "blocked", ["reported_account"]
-    reasons = rules.check(payment)
-    return ("held" if reasons else "allowed"), reasons
+        return "blocked", ["reported_account"], None, None, None
+    try:
+        facts = features.compute(app.state.store, payment)
+    except Exception as error:
+        print(f"Live facts unavailable: {error}")
+        facts = None
+    reasons = rules.check(payment, facts)
+    model_, score = app.state.model, None
+    if model_ and facts:
+        score = model_.score(facts)
+        risky = score >= model_.threshold
+        if risky and not reasons:
+            reasons = ["unusual_pattern"]
+        held = risky or bool(rules.STRONG & set(reasons))
+    else:
+        held = bool(reasons)
+    return ("held" if held else "allowed"), reasons, score, facts, model_.version if model_ else None
+
+
+def remember(payment):
+    try:
+        features.record(app.state.store, payment)
+    except Exception as error:
+        print(f"Could not record live facts: {error}")
 
 
 @app.post("/payments")
@@ -55,11 +99,14 @@ def pay(request: Payment):
         return repeat_of(old, request)
     payment = request.model_dump()
     payment["ts"] = request.ts or time.time()
-    status, reasons = decide(payment)
-    row = {**payment, "status": status, "reasons": json.dumps(reasons),
+    status, reasons, score, facts, version = decide(payment)
+    row = {**payment, "status": status, "reasons": json.dumps(reasons), "score": score,
+           "features": json.dumps(facts), "model_version": version,
            "expires_at": time.time() + HOLD_SECONDS if status == "held" else None}
     if not db.save_decision(row):
         return repeat_of(db.get_payment(request.payment_id), request)
+    if status == "allowed":
+        remember(payment)
     return view(row)
 
 

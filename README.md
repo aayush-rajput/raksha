@@ -8,9 +8,16 @@ This is a demonstration on **simulated data**. It is not a real payment app.
 ## Progress
 - [x] Day 1: scam scenarios and payment simulator
 - [x] Day 2: payment API, database, first rules
+- [x] Day 3: live facts, risk model, fallback to rules
 
 ## Run
     pip install -r requirements.txt
     python -m app.simulator
+    python -m app.train               # trains the model and prints results
     pytest -q
     uvicorn app.api:app --reload      # then open http://127.0.0.1:8000/docs
+
+## How a decision is made
+- **Blocked:** the receiver was confirmed as a scam by an analyst.
+- **Held:** the model score passes its threshold, or a strong rule fires.
+- **Allowed:** otherwise. If the model is missing, the rules decide alone.

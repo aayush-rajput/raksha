@@ -42,6 +42,12 @@ def generate(seed=42, users=600, days=60, campaigns=110):
                 receiver = rng.choice(payees[user]) if rng.random() < 0.9 else rng.choice(shops)
                 add(moment(day), user, receiver, usual[user] * rng.lognormvariate(0, 0.7))
 
+    # Ordinary payments to someone never paid before (auto driver, street stall)
+    for _ in range(users * 4):
+        payer = rng.choice(list(usual))
+        add(moment(rng.randrange(days)), payer, f"stall{rng.randrange(10**6)}",
+            usual[payer] * rng.lognormvariate(0, 0.9), scenario="new_receiver_genuine")
+
     # Genuine but unusual: large payments, often to a receiver the payer never used
     for _ in range(int(users * 0.7)):
         add(moment(rng.randrange(days)), rng.choice(list(usual)), rng.choice(billers),
@@ -65,16 +71,18 @@ def generate(seed=42, users=600, days=60, campaigns=110):
     for c in range(campaigns):
         day = rng.randrange(days - 3)
         mule, next_hop = f"mule{c}", f"cashout{c}"
+        if rng.random() < 0.35:  # a rented account with a normal-looking past
+            mule = f"user{rng.randrange(users)}"
         one_off = rng.random() < 0.25
         kind = rng.choice(["fake_police", "fake_refund", "fake_investment"])
-        victims = rng.sample(list(usual), 1 if one_off else rng.randint(2, 8))
+        victims = rng.sample([u for u in usual if u != mule], 1 if one_off else rng.randint(2, 8))
         start = moment(day)
         for victim in victims:
             ts = start + rng.random() * DAY
             if kind == "fake_police":
-                amounts = [rng.uniform(15_000, 200_000)]
+                amounts = [rng.uniform(5_000, 150_000)]
             elif kind == "fake_refund":
-                amounts = [usual[victim] * rng.uniform(0.8, 8)]
+                amounts = [usual[victim] * rng.uniform(0.3, 6)]
             else:
                 first = rng.uniform(2_000, 10_000)
                 amounts = [first, first * 2.5, first * 6]
@@ -82,7 +90,8 @@ def generate(seed=42, users=600, days=60, campaigns=110):
                 paid_at = ts + step * rng.uniform(3_600, DAY / 2)
                 add(paid_at, victim, mule, amount, 1, kind)
                 if not one_off and rng.random() < 0.85:
-                    add(paid_at + rng.uniform(300, 3600), mule, next_hop,
+                    delay = rng.uniform(300, 3600) if rng.random() < 0.75 else rng.uniform(DAY, 2 * DAY)
+                    add(paid_at + delay, mule, next_hop,
                         amount * rng.uniform(0.8, 0.98), 1, "mule_forward")
 
     rows.sort(key=lambda r: r["ts"])
