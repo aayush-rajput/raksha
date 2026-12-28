@@ -3,11 +3,13 @@ import json
 import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import db, features, model, rules, seed
+from . import db, features, holds, messages, model, rules, seed
 
 HOLD_SECONDS = 30 * 60
 
@@ -44,19 +46,27 @@ def reload_history(store):
 
 
 app = FastAPI(title="Raksha", lifespan=lifespan)
+app.include_router(holds.router)
+WEB = Path(__file__).parent / "web"
 
 
-def view(row):
-    return {"payment_id": row["payment_id"], "status": row["status"],
-            "reasons": json.loads(row["reasons"]), "amount": row["amount"],
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(WEB / "index.html")
+
+
+def view(row, lang="en"):
+    reasons = json.loads(row["reasons"])
+    return {"payment_id": row["payment_id"], "status": row["status"], "reasons": reasons,
+            "warnings": messages.warning(reasons, lang) if row["status"] in ("held", "blocked") else [], "amount": row["amount"],
             "payer": row["payer"], "receiver": row["receiver"]}
 
 
-def repeat_of(old, payment):
+def repeat_of(old, payment, lang):
     """A retried request gets the same answer. A different payment may not reuse the ID."""
     if (old["payer"], old["receiver"], old["amount"]) != (payment.payer, payment.receiver, payment.amount):
         raise HTTPException(409, "payment_id was already used for a different payment")
-    return view(old)
+    return view(old, lang)
 
 
 def decide(payment):
@@ -93,10 +103,10 @@ def remember(payment):
 
 
 @app.post("/payments")
-def pay(request: Payment):
+def pay(request: Payment, lang: str = "en"):
     old = db.get_payment(request.payment_id)
     if old:
-        return repeat_of(old, request)
+        return repeat_of(old, request, lang)
     payment = request.model_dump()
     payment["ts"] = request.ts or time.time()
     status, reasons, score, facts, version = decide(payment)
@@ -104,18 +114,18 @@ def pay(request: Payment):
            "features": json.dumps(facts), "model_version": version,
            "expires_at": time.time() + HOLD_SECONDS if status == "held" else None}
     if not db.save_decision(row):
-        return repeat_of(db.get_payment(request.payment_id), request)
+        return repeat_of(db.get_payment(request.payment_id), request, lang)
     if status == "allowed":
         remember(payment)
-    return view(row)
+    return view(row, lang)
 
 
 @app.get("/payments/{payment_id}")
-def read(payment_id: str):
+def read(payment_id: str, lang: str = "en"):
     row = db.get_payment(payment_id)
     if not row:
         raise HTTPException(404, "not found")
-    return view(row)
+    return view(row, lang)
 
 
 @app.get("/health")

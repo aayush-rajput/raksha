@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Raksha demo payment</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:420px;margin:24px auto;padding:0 16px;color:#1c1c1c}
+ input,select,button{width:100%;box-sizing:border-box;padding:10px;margin:4px 0 12px;font-size:16px}
+ button{cursor:pointer;border:0;border-radius:8px;background:#1d4ed8;color:#fff}
+ .plain{background:#e5e7eb;color:#111}
+ #result{border-radius:10px;padding:14px;display:none}
+ .allowed,.released{background:#dcfce7}.held{background:#fef3c7}.blocked,.cancelled,.error{background:#fee2e2}
+ small{color:#555}
+</style>
+</head>
+<body>
+<h2 id="title">Demo payment</h2>
+<small>No real money. Try ₹200 to kirana_store, then ₹80000 to quick_cash_77.</small>
+<form id="form">
+  <label>From<input id="payer" value="asha" required></label>
+  <label>To<input id="receiver" value="kirana_store" required></label>
+  <label>Amount (₹)<input id="amount" type="number" min="1" max="1000000" value="200" required></label>
+  <label>Language<select id="language"><option value="en">English</option><option value="hi">हिन्दी</option></select></label>
+  <button>Pay</button>
+</form>
+<div id="result" aria-live="polite"></div>
+<div id="actions" hidden>
+  <button class="plain" id="cancel">Cancel this payment</button>
+  <p><b>Trusted person</b></p>
+  <input id="token" type="password" placeholder="Trusted person's token">
+  <button id="approve">Approve</button>
+  <button class="plain" id="reject">Reject</button>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+$("language").onchange = () => {
+  $("title").textContent = $("language").value === "hi" ? "डेमो भुगतान" : "Demo payment";
+};
+let current = null;
+let current = null;
+function show(status, title, lines) {
+  const box = $("result");
+  box.className = status; box.style.display = "block"; box.textContent = "";
+  const head = document.createElement("b"); head.textContent = title; box.append(head);
+  for (const line of lines || []) { const p = document.createElement("p"); p.textContent = line; box.append(p); }
+  $("actions").hidden = status !== "held";
+}
+async function call(url, options) {
+  const response = await fetch(url, options);
+  const body = await response.json();
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Check the values entered");
+  return body;
+}
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  current = "web-" + Date.now() + "-" + Math.floor(Math.random() * 1e6);
+  try {
+    const r = await call("/payments?lang=" + $("language").value, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({payment_id: current, payer: $("payer").value,
+                            receiver: $("receiver").value, amount: Number($("amount").value)})});
+    const titles = {allowed: "Payment sent", held: "Paused. Please read this first", blocked: "Payment blocked"};
+    show(r.status, titles[r.status], r.warnings);
+  } catch (error) { show("error", error.message); }
+};
+async function act(action) {
+  try {
+    const r = await call(`/payments/${current}/${action}`, {method: "POST", headers: {"X-Token": $("token").value}});
+    show(r.status, r.status === "released" ? "Approved and sent" : "Cancelled. No money was sent");
+  } catch (error) {
+    const box = $("result"), p = document.createElement("p"); p.textContent = error.message; box.append(p);
+  }
+}
+for (const action of ["cancel", "approve", "reject"]) $(action).onclick = () => act(action);
+</script>
+</body>
+</html>
