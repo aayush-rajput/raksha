@@ -1,17 +1,19 @@
 """The payment API.  Run:  uvicorn app.api:app --reload   then open /docs"""
 import json
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import analyst, db, features, holds, messages, model, rules, seed
 
 HOLD_SECONDS = 30 * 60
+STATS_LOCK = threading.Lock()
 
 
 class Payment(BaseModel):
@@ -30,6 +32,8 @@ async def lifespan(app):
     app.state.store = features.new_store()
     reload_history(app.state.store)
     app.state.model = model.load()
+    app.state.challenger = model.load("challenger")  # scores silently, never decides
+    app.state.stats = {"allowed": 0, "held": 0, "blocked": 0, "seconds": 0.0}
     yield
 
 
@@ -101,6 +105,16 @@ def decide(payment):
     return ("held" if held else "allowed"), reasons, score, facts, model_.version if model_ else None
 
 
+def shadow(facts):
+    if not (app.state.challenger and facts):
+        return None
+    try:
+        return app.state.challenger.score(facts)
+    except Exception as error:  # the silent model must never affect a payment
+        print(f"Challenger failed: {error}")
+        return None
+
+
 def remember(payment):
     try:
         features.record(app.state.store, payment)
@@ -115,14 +129,19 @@ def pay(request: Payment, lang: str = "en"):
         return repeat_of(old, request, lang)
     payment = request.model_dump()
     payment["ts"] = request.ts or time.time()
+    started = time.perf_counter()
     status, reasons, score, facts, version = decide(payment)
     row = {**payment, "status": status, "reasons": json.dumps(reasons), "score": score,
            "features": json.dumps(facts), "model_version": version,
-           "expires_at": time.time() + HOLD_SECONDS if status == "held" else None}
+           "expires_at": time.time() + HOLD_SECONDS if status == "held" else None,
+           "shadow_score": shadow(facts)}
     if not db.save_decision(row):
         return repeat_of(db.get_payment(request.payment_id), request, lang)
     if status == "allowed":
         remember(payment)
+    with STATS_LOCK:
+        app.state.stats[status] += 1
+        app.state.stats["seconds"] += time.perf_counter() - started
     return view(row, lang)
 
 
@@ -136,4 +155,12 @@ def read(payment_id: str, lang: str = "en"):
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "model_loaded": app.state.model is not None}
+
+
+@app.get("/metrics", response_class=PlainTextResponse)
+def metrics():
+    stats = app.state.stats
+    lines = [f'raksha_decisions_total{{status="{s}"}} {stats[s]}' for s in ("allowed", "held", "blocked")]
+    lines.append(f"raksha_decision_seconds_sum {stats['seconds']:.4f}")
+    return "\n".join(lines) + "\n"

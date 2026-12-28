@@ -5,6 +5,7 @@ and report results on the latest part, which the model has never seen.
 """
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -53,6 +54,18 @@ def report(flagged, y, amount, table):
     }
 
 
+def analyst_labels():
+    """Payments an analyst has judged, so the next model can learn from them."""
+    from . import db
+
+    db.init()
+    with db.tx() as c:
+        rows = c.run("SELECT p.features, f.label FROM payments p JOIN feedback f "
+                     "ON f.payment_id = p.payment_id").fetchall()
+    decoded = [(json.loads(r["features"] or "null"), r["label"]) for r in rows]
+    return [(f, label) for f, label in decoded if f]
+
+
 def train(name="model", seed=42, extra=()):
     import lightgbm as lgb
 
@@ -92,6 +105,9 @@ def train(name="model", seed=42, extra=()):
 
 
 if __name__ == "__main__":
-    meta, results = train()
+    if "--challenger" in sys.argv:
+        meta, results = train("challenger", seed=7, extra=analyst_labels())
+    else:
+        meta, results = train()
     print("Threshold:", round(meta["threshold"], 2))
     print(json.dumps(results, indent=2))

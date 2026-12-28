@@ -11,6 +11,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", os.getenv("TEST_DATABASE_URL", ""))
     monkeypatch.setenv("MODEL_DIR", str(tmp_path / "no-model"))
     monkeypatch.setenv("DEMO_SEED", "0")
+    monkeypatch.setenv("REDIS_URL", "")
+    monkeypatch.delenv("LLM_URL", raising=False)
     from app import db
     from app.api import app
 

@@ -44,6 +44,7 @@ def tx():
     path = Path(os.getenv("SQLITE_PATH", "data/raksha.db"))
     path.parent.mkdir(parents=True, exist_ok=True)
     raw = sqlite3.connect(path, timeout=15)
+    raw.execute("PRAGMA journal_mode=WAL")  # lets readers work while one request writes
     raw.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)}
     try:
         with raw:
