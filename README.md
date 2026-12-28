@@ -10,6 +10,7 @@ This is a demonstration on **simulated data**. It is not a real payment app.
 - [x] Day 2: payment API, database, first rules
 - [x] Day 3: live facts, risk model, fallback to rules
 - [x] Day 4: warnings (English, Hindi), hold and approval, demo screen
+- [x] Day 5: mule detection, AI investigator, analyst screen
 
 ## Run
     pip install -r requirements.txt
@@ -24,3 +25,7 @@ This is a demonstration on **simulated data**. It is not a real payment app.
 - **Allowed:** otherwise. If the model is missing, the rules decide alone.
 
 Demo trusted-person token: `trusted-demo-token` (set TRUSTED_TOKEN to change it).
+
+## Analyst screen
+Open /review and use `analyst-demo-token`. The investigator works without a language model
+(template report). To use one, set `LLM_URL` and `LLM_MODEL`, for example a local Ollama server.

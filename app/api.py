@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import db, features, holds, messages, model, rules, seed
+from . import analyst, db, features, holds, messages, model, rules, seed
 
 HOLD_SECONDS = 30 * 60
 
@@ -47,12 +47,18 @@ def reload_history(store):
 
 app = FastAPI(title="Raksha", lifespan=lifespan)
 app.include_router(holds.router)
+app.include_router(analyst.router)
 WEB = Path(__file__).parent / "web"
 
 
 @app.get("/", include_in_schema=False)
 def home():
     return FileResponse(WEB / "index.html")
+
+
+@app.get("/review", include_in_schema=False)
+def review():
+    return FileResponse(WEB / "analyst.html")
 
 
 def view(row, lang="en"):

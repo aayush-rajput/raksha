@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Raksha analyst</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px}
+ input{padding:8px;font-size:15px} button{padding:8px 12px;margin:4px 4px 4px 0;cursor:pointer}
+ .case{border:1px solid #ccc;border-radius:10px;padding:12px;margin:10px 0}
+ pre{white-space:pre-wrap;background:#f3f4f6;padding:10px;border-radius:8px}
+</style>
+</head>
+<body>
+<h2>Analyst screen</h2>
+<input id="token" type="password" placeholder="Analyst token">
+<button id="load">Load cases</button><button id="mules">Find mule accounts</button>
+<div id="out"></div>
+<script>
+const out = document.getElementById("out");
+async function call(url, method = "GET", body) {
+  const response = await fetch(url, {method, body: body && JSON.stringify(body),
+    headers: {"X-Token": document.getElementById("token").value, "Content-Type": "application/json"}});
+  const data = await response.json();
+  if (!response.ok) { alert(data.detail); throw new Error(data.detail); }
+  return data;
+}
+function el(tag, text, parent) {
+  const node = document.createElement(tag); node.textContent = text; parent.append(node); return node;
+}
+document.getElementById("load").onclick = async () => {
+  const cases = await call("/analyst/cases");
+  out.textContent = "";
+  if (!cases.length) el("p", "No open cases.", out);
+  for (const c of cases) {
+    const box = el("div", "", out); box.className = "case";
+    el("b", `${c.payer} → ${c.receiver}: ₹${c.amount} (${c.status})`, box); el("br", "", box);
+    const id = encodeURIComponent(c.payment_id);
+    el("button", "AI report", box).onclick = async () => {
+      const r = await call(`/analyst/cases/${id}/report`);
+      el("pre", `${r.report}\n\nWritten by: ${r.written_by}`, box);
+    };
+    for (const [label, scam] of [["Scam", true], ["Genuine", false]])
+      el("button", label, box).onclick = async () => {
+        await call(`/analyst/cases/${id}/verdict`, "POST", {scam}); box.remove();
+      };
+  }
+};
+document.getElementById("mules").onclick = async () => {
+  const found = await call("/analyst/mules");
+  out.textContent = "";
+  if (!found.length) el("p", "No mule accounts found.", out);
+  for (const m of found)
+    el("p", `${m.account}: ${m.senders} senders, ${Math.round(m.forwarded_share * 100)}% passed on. Chain: ${m.chain.join(" → ")}`, out);
+};
+</script>
+</body>
+</html>
